@@ -102,3 +102,24 @@
    - Replicates the `~4.95 GiB` trunk and partitions all `3,584` (`28 × 128`) experts disjointly across `2` or `4` GPUs via `STRP` heat + byte 2-opt balancing (`< 1%` skew, `100%` VRAM residency with `0` PCIe misses for `Compact` on `2× 24 GB` and `Ultra` on `2× 32 GB` / `4× 16 GB`), sharding `SharedExpert` across ranks and exchanging `1,536 B/row` `BF16` `768`-dim latents (`4×` smaller than `3,072`-dim) with routing-bitmap skip and deterministic rank-order reduction (`EP-1 == EP-2 == EP-4`).
 2. **Root Build Integration & Zero-Day `.strata` Pack Verifier (`STRATA_BUILD_NEMOCHONK`, `--verify-pack`, `nemochonk_pack_audit.py`):**
    - Top-level `engine/CMakeLists.txt` (`STRATA_BUILD_NEMOCHONK=ON`) builds `strata-nemochonk` cleanly with zero external runtime dependencies beyond `zstd` and OS threads; `NemoChonkPackVerifier` and `tools/nemochonk_pack_audit.py` audit all 4 release profiles (`TieredCore`, `UnifiedCore`, `VisionShard`, `DrafterShard`), `16 KiB` alignments, Section-5 golden vectors, and streaming FIPS 180-4 SHA-256 digests.
+
+## Optional output LoRA in the ncx CUDA server
+
+With a matching engine and server, append `--head-lora /path/to/adapter.gguf`
+to the engine arguments in the run configuration. Repeat for up to eight
+adapters. Use a trusted GGUF v3 for the exact NemoChonk model, with positive
+`adapter.lora.alpha` and only `output.weight.lora_a` and `output.weight.lora_b`
+(F16 or F32, rank 1–64). The loader checks shapes and architecture but cannot
+verify training provenance. Each rank uses about 1 MiB of GPU memory on Nano.
+
+Adapters start disabled. Select them by zero-based load order in a
+`/v1/chat/completions` request, for example `"lora": [{"id": 0, "scale": 1.0}]`.
+Scales range from 0 to 2. A missing ID has scale zero. Omitting the field or
+sending an empty list disables all adapters for that request. Clients cannot
+supply file paths. A request naming an unavailable adapter is rejected.
+
+The engine reports `head_loras=N` on READY when it has adapters. The server
+sends `head_lora=s0,s1,...` on GEN. Each target logit row gets the sum of
+`scale * alpha / rank * B(Ah)` before sampling or speculative verification.
+The draft proxy is unchanged. Only the output head changes, so cached hidden
+states remain valid for identical token prefixes.
